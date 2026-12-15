@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#ffffff">
+    <title>URL Player Low</title>
+    
+    <!-- PWA Manifest & Icon Verknüpfung -->
+    <link rel="manifest" href="manifest.json">
+    <link rel="icon" type="image/png" href="icon.png">
+    <link rel="apple-touch-icon" href="icon.png">
+
+    <!-- Bibliothek für .m3u8 (HLS) Streams -->
+    <script src="https://jsdelivr.net"></script>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        }
+
+        body {
+            background-color: #ffffff;
+            color: #333333;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        /* Oberes Drittel für das Display */
+        .player-container {
+            width: 100%;
+            max-width: 800px;
+            height: 33vh;
+            min-height: 200px;
+            background-color: #f4f4f6;
+            border: 1px solid #e0e0e0;
+            border-radius: 12px;
+            overflow: hidden;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            margin-bottom: 30px;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.04);
+        }
+
+        video {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            background-color: #000000;
+        }
+
+        /* Steuerungsbereich */
+        .controls-container {
+            width: 100%;
+            max-width: 800px;
+            text-align: center;
+        }
+
+        h1 {
+            font-size: 1.4rem;
+            font-weight: 500;
+            color: #222222;
+            margin-bottom: 20px;
+            letter-spacing: -0.5px;
+        }
+
+        .input-group {
+            display: flex;
+            gap: 8px;
+            width: 100%;
+            flex-wrap: wrap;
+        }
+
+        input[type="url"] {
+            flex: 1;
+            min-width: 200px;
+            padding: 14px 16px;
+            font-size: 1rem;
+            border: 1px solid #d1d1d6;
+            border-radius: 8px;
+            background-color: #fafafa;
+            color: #333333;
+            outline: none;
+            transition: border-color 0.2s, background-color 0.2s;
+        }
+
+        input[type="url"]:focus {
+            border-color: #8e8e93;
+            background-color: #ffffff;
+        }
+
+        button {
+            padding: 14px 20px;
+            font-size: 1rem;
+            font-weight: 500;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: background-color 0.2s, border-color 0.2s;
+        }
+
+        .btn-paste {
+            background-color: #f2f2f7;
+            color: #333333;
+            border: 1px solid #d1d1d6;
+        }
+
+        .btn-paste:hover {
+            background-color: #e5e5ea;
+        }
+
+        .btn-play {
+            color: #ffffff;
+            background-color: #333333;
+            border: none;
+        }
+
+        .btn-play:hover {
+            background-color: #555555;
+        }
+
+        .status-msg {
+            margin-top: 12px;
+            font-size: 0.85rem;
+            color: #888888;
+            min-height: 20px;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Video Display im oberen Drittel -->
+    <div class="player-container">
+        <video id="mediaPlayer" controls playsinline></video>
+    </div>
+
+    <!-- App Name & Eingabefeld -->
+    <div class="controls-container">
+        <h1>URL Player Low</h1>
+        <div class="input-group">
+            <input type="url" id="urlInput" placeholder="Stream- oder Datei-URL einfügen..." required>
+            <button type="button" class="btn-paste" onclick="pasteUrl()" title="Aus Zwischenablage einfügen">Einfügen</button>
+            <button type="button" class="btn-play" onclick="playUrl()">Abspielen</button>
+        </div>
+        <div class="status-msg" id="statusMsg"></div>
+    </div>
+
+    <script>
+        const video = document.getElementById('mediaPlayer');
+        const urlInput = document.getElementById('urlInput');
+        const statusMsg = document.getElementById('statusMsg');
+        let hls = null;
+
+        // Service Worker für PWA-Funktion registrieren
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('sw.js').catch(err => {
+                    console.log('ServiceWorker Registrierung fehlgeschlagen:', err);
+                });
+            });
+        }
+
+        // URL aus der Zwischenablage einfügen
+        async function pasteUrl() {
+            statusMsg.textContent = '';
+            try {
+                const text = await navigator.clipboard.readText();
+                if (text) {
+                    urlInput.value = text.trim();
+                    statusMsg.textContent = 'Link eingefügt.';
+                } else {
+                    statusMsg.textContent = 'Die Zwischenablage ist leer.';
+                }
+            } catch (err) {
+                statusMsg.textContent = 'Zugriff auf Zwischenablage verweigert. Bitte manuell einfügen.';
+            }
+        }
+
+        // Starten durch Drücken der Enter-Taste
+        urlInput.addEventListener('keypress', function (e) {
+            if (e.key === 'Enter') {
+                playUrl();
+            }
+        });
+
+        function playUrl() {
+            const url = urlInput.value.trim();
+            statusMsg.textContent = '';
+
+            if (!url) {
+                statusMsg.textContent = 'Bitte eine gültige URL eingeben.';
+                return;
+            }
+
+            if (hls) {
+                hls.destroy();
+                hls = null;
+            }
+
+            if (url.toLowerCase().includes('.m3u8')) {
+                if (Hls.isSupported()) {
+                    hls = new Hls();
+                    hls.loadSource(url);
+                    hls.attachMedia(video);
+                    hls.on(Hls.Events.MANIFEST_PARSED, function () {
+                        video.play().catch(e => handlePlayError(e));
+                    });
+                    hls.on(Hls.Events.ERROR, function (event, data) {
+                        if (data.fatal) {
+                            statusMsg.textContent = 'Fehler beim Laden des Streams (evtl. CORS-Blockade des Servers).';
+                        }
+                    });
+                } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+                    video.src = url;
+                    video.addEventListener('loadedmetadata', function () {
+                        video.play().catch(e => handlePlayError(e));
+                    });
+                } else {
+                    statusMsg.textContent = 'Dein Browser unterstützt dieses Streaming-Format nicht.';
+                }
+            } else {
+                video.src = url;
+                video.play().catch(e => handlePlayError(e));
+            }
+        }
+
+        function handlePlayError(error) {
+            console.error(error);
+            statusMsg.textContent = 'Wiedergabe konnte nicht gestartet werden. Prüfe den Link oder drücke direkt auf Play.';
+        }
+
+        video.addEventListener('error', function() {
+            statusMsg.textContent = 'Das Medium konnte nicht geladen werden. Format nicht unterstützt oder Link ungültig.';
+        });
+    </script>
+
+</body>
+</html>
+
